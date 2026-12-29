@@ -338,7 +338,9 @@ def create_app(db_path: Path | None = None) -> FastAPI:
             versions = list_versions(1)
             if not versions:
                 raise HTTPException(status_code=404, detail="No backups available")
-            version = versions[0]["version"]
+            version = versions[0].get("version")
+            if not isinstance(version, str) or not version:
+                raise HTTPException(status_code=502, detail="Invalid backup version")
 
         temp_path = Path(pool.db_path.parent) / f"ti-restore-{uuid4().hex[:8]}.db"
         if not download_version(version, temp_path):

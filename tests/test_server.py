@@ -1,5 +1,3 @@
-import hmac
-import os
 import pytest
 
 
@@ -123,6 +121,17 @@ def test_health(server_app):
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
     assert resp.json()["db_ready"] is True
+
+
+def test_restore_rejects_missing_version(server_app, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr("server.r2.list_versions", lambda limit: [{"version": None}])
+    download = Mock(return_value=False)
+    monkeypatch.setattr("server.r2.download_version", download)
+    resp = server_app.post("/v1/db/restore", headers={"X-API-Key": "a" * 32})
+    assert resp.status_code == 502
+    download.assert_not_called()
 
 
 def test_search_requires_auth(server_app):
@@ -268,6 +277,12 @@ def test_validate_db_schema_version_too_new(tmp_path):
 
     errors = validate_pushed_db(db_path)
     assert any("Upgrade server" in e for e in errors)
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE metadata SET value='bad' WHERE key='schema_version'")
+    conn.commit()
+    conn.close()
+    assert any("schema_version" in e for e in validate_pushed_db(db_path))
 
 
 def test_server_503_no_db(tmp_path, monkeypatch):

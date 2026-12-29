@@ -22,7 +22,7 @@ def validate_pushed_db(db_path: Path) -> list[str]:
     errors = []
     try:
         conn = sqlite3.connect(str(db_path))
-    except Exception as e:
+    except sqlite3.Error as e:
         return [f"Cannot open database: {e}"]
 
     try:
@@ -53,7 +53,7 @@ def validate_pushed_db(db_path: Path) -> list[str]:
 
         try:
             conn.execute("SELECT * FROM tweets_fts LIMIT 1")
-        except Exception as e:
+        except sqlite3.Error as e:
             errors.append(f"FTS5 check failed: {e}")
 
         # Smoke-check: verify FTS + joins work end-to-end
@@ -63,7 +63,7 @@ def validate_pushed_db(db_path: Path) -> list[str]:
                 "JOIN tweets_fts ON tweets_fts.rowid = t.rowid "
                 "LIMIT 1"
             )
-        except Exception as e:
+        except sqlite3.Error as e:
             errors.append(f"FTS join smoke check failed: {e}")
 
         try:
@@ -77,9 +77,9 @@ def validate_pushed_db(db_path: Path) -> list[str]:
                     errors.append(
                         f"Schema version {version} > expected {expected}. Upgrade server first."
                     )
-        except Exception:
-            pass
-    except Exception as e:
+        except (TypeError, ValueError):
+            errors.append("Invalid schema_version in metadata")
+    except sqlite3.Error as e:
         errors.append(f"Validation error: {e}")
     finally:
         conn.close()

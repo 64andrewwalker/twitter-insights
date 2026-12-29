@@ -103,3 +103,13 @@ def test_sync_empty_file(db, tmp_path):
     f.write_text("[]")
     result = sync_file(db, f)
     assert result["inserted"] == 0
+    assert result["duration_ms"] == 0
+
+
+@pytest.mark.parametrize("row", [None, {"id": "2"}, {**TWEET_B, "user_id": None}])
+def test_sync_rejects_invalid_later_row(db, tmp_path, row):
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps([TWEET_A, row]))
+    with pytest.raises(ValueError, match="row 2"):
+        sync_file(db, path)
+    assert not db.in_transaction

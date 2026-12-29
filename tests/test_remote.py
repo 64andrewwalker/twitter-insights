@@ -1,5 +1,6 @@
+from unittest.mock import MagicMock
+
 import pytest
-from unittest.mock import patch, MagicMock
 
 
 def _mock_response(data: dict, status_code: int = 200):
@@ -62,9 +63,56 @@ def test_remote_show():
 
 
 def test_remote_unauthorized():
+    import requests
+
     client = _make_client()
     resp = _mock_response({"error": "unauthorized"}, 401)
-    resp.raise_for_status.side_effect = Exception("401 Unauthorized")
+    resp.raise_for_status.side_effect = requests.HTTPError("401 Unauthorized")
     client._session.get = MagicMock(return_value=resp)
-    with pytest.raises(Exception):
+    from ti.remote import RemoteError
+
+    with pytest.raises(RemoteError, match="/v1/search failed"):
         client.search("test")
+
+
+def test_remote_invalid_json_is_wrapped():
+    from ti.remote import RemoteError
+
+    client = _make_client()
+    response = _mock_response({})
+    response.json.side_effect = ValueError("not JSON")
+    client._session.get = MagicMock(return_value=response)
+
+    with pytest.raises(RemoteError, match="invalid JSON"):
+        client.stats()
+
+
+def test_cli_timeout(monkeypatch):
+    import requests
+    from typer.testing import CliRunner
+
+    from ti.cli import app
+
+    client = _make_client()
+    client._session.get = MagicMock(side_effect=requests.Timeout("timed out"))
+    monkeypatch.setattr("ti.cli._is_remote", lambda: True)
+    monkeypatch.setattr("ti.cli._get_remote_client", lambda: client)
+    result = CliRunner().invoke(app, ["stats"])
+    assert result.exit_code == 1
+    assert "timed out" in result.output
+    assert client._session.get.call_args.kwargs["timeout"] == 15
+
+
+def test_restore_invalid_json_is_not_retried():
+    import requests
+
+    from ti.remote import RemoteError
+
+    client = _make_client()
+    response = _mock_response({})
+    response.json.side_effect = requests.exceptions.JSONDecodeError("bad", "", 0)
+    client._session.post = MagicMock(return_value=response)
+    with pytest.raises(RemoteError, match="invalid JSON"):
+        client.db_restore()
+    client._session.post.assert_called_once()
+    assert client._session.post.call_args.kwargs["timeout"] == 60

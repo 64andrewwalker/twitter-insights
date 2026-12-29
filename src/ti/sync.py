@@ -13,7 +13,7 @@ def sync_file(conn: sqlite3.Connection, path: Path) -> dict:
     users, tweets = parse_file(path)
 
     if not tweets:
-        return {"inserted": 0, "updated": 0, "source_file": path.name}
+        return {"inserted": 0, "updated": 0, "source_file": path.name, "duration_ms": 0}
 
     inserted = 0
     updated = 0

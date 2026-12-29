@@ -1,7 +1,8 @@
 import json
+from enum import StrEnum
 from pathlib import Path
+from typing import Annotated
 
-import click
 import typer
 from rich.console import Console
 from ti.config import (
@@ -92,6 +93,16 @@ def _get_remote_client():
         raise typer.Exit(1)
     use_proxy = cfg.get("proxy", "system") != "none"
     return RemoteClient(api_url, api_key, use_proxy=use_proxy)
+
+
+def _remote_query(query, *args, **kwargs):
+    from ti.remote import RemoteError
+
+    try:
+        return query(*args, **kwargs)
+    except RemoteError as exc:
+        typer.echo(f"Remote query failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 def _local_only(command_name: str):
@@ -220,6 +231,14 @@ def sync(
     _local_only("sync")
     from ti.sync import sync_file
 
+    def import_file(conn, path):
+        try:
+            return sync_file(conn, path)
+        except (ValueError, OSError) as exc:
+            conn.close()
+            typer.echo(f"Import failed for {path.name}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+
     if dir is not None:
         if not dir.is_dir():
             console.print(f"[red]Not a directory: {dir}[/red]")
@@ -232,7 +251,7 @@ def sync(
         total_inserted = 0
         total_updated = 0
         for f in files:
-            result = sync_file(conn, f)
+            result = import_file(conn, f)
             total_inserted += result["inserted"]
             total_updated += result["updated"]
             console.print(
@@ -259,7 +278,7 @@ def sync(
         raise typer.Exit(1)
 
     conn = _get_db()
-    result = sync_file(conn, file)
+    result = import_file(conn, file)
     conn.close()
 
     # Auto-push to remote if configured
@@ -282,7 +301,7 @@ def stats(
     """Show database statistics."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.stats()
+        data = _remote_query(client.stats)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
             return
@@ -343,7 +362,7 @@ def search(
     """Full-text search across all tweets."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.search(query, sort=sort, limit=limit, offset=offset)
+        data = _remote_query(client.search, query, sort=sort, limit=limit, offset=offset)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
@@ -384,7 +403,7 @@ def tag(
     """Filter tweets by tag name."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.tag(name, limit=limit, offset=offset)
+        data = _remote_query(client.tag, name, limit=limit, offset=offset)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
@@ -422,7 +441,7 @@ def tags(
     """List all tags with tweet counts."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.tags()
+        data = _remote_query(client.tags)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
             return
@@ -453,7 +472,7 @@ def author(
     """Filter tweets by author handle."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.author(handle, limit=limit, offset=offset)
+        data = _remote_query(client.author, handle, limit=limit, offset=offset)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
@@ -492,7 +511,7 @@ def show(
     """Show a single tweet in full detail."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.show(tweet_id)
+        data = _remote_query(client.show, tweet_id)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
@@ -530,7 +549,7 @@ def latest(
     """Show the most recent tweets."""
     if _is_remote():
         client = _get_remote_client()
-        data = client.latest(n=n, offset=offset)
+        data = _remote_query(client.latest, n=n, offset=offset)
         if format == OutputFormat.JSON:
             print(json.dumps(data, ensure_ascii=False, indent=2))
         else:
@@ -638,22 +657,24 @@ def classify(
     auto_push(cfg.get("api_url", ""), cfg.get("api_key", ""), resolve_db_path())
 
 
+class DigestPeriod(StrEnum):
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+class DigestFormat(StrEnum):
+    HUMAN = "human"
+    JSON = "json"
+
+
 @app.command()
 def digest(
-    period: str = typer.Option(
-        "weekly",
-        "--period",
-        "-p",
-        help="Period: weekly or monthly",
-        click_type=click.Choice(["weekly", "monthly"]),
-    ),
-    format: OutputFormat = typer.Option(
-        "human",
-        "--format",
-        "-f",
-        help="Output format (human or json)",
-        click_type=click.Choice(["human", "json"]),
-    ),
+    period: Annotated[
+        DigestPeriod, typer.Option("--period", "-p", help="Period: weekly or monthly")
+    ] = DigestPeriod.WEEKLY,
+    format: Annotated[
+        DigestFormat, typer.Option("--format", "-f", help="Output format (human or json)")
+    ] = DigestFormat.HUMAN,
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show what would be digested"
     ),

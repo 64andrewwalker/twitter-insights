@@ -1,11 +1,12 @@
 import sqlite3
-import pytest
 from pathlib import Path
+
+import pytest
 
 
 def test_create_snapshot_produces_valid_db(tmp_path):
-    from ti.push import create_snapshot
     from ti.db import get_connection, init_db
+    from ti.push import create_snapshot
 
     db_path = tmp_path / "source.db"
     conn = get_connection(db_path)
@@ -33,8 +34,8 @@ def test_create_snapshot_produces_valid_db(tmp_path):
 
 
 def test_create_snapshot_includes_wal_data(tmp_path):
-    from ti.push import create_snapshot
     from ti.db import get_connection, init_db
+    from ti.push import create_snapshot
 
     db_path = tmp_path / "wal-test.db"
     conn = get_connection(db_path)
@@ -57,8 +58,8 @@ def test_create_snapshot_includes_wal_data(tmp_path):
 
 
 def test_create_snapshot_unique_filenames(tmp_path):
-    from ti.push import create_snapshot
     from ti.db import get_connection, init_db
+    from ti.push import create_snapshot
 
     db_path = tmp_path / "multi.db"
     conn = get_connection(db_path)
@@ -72,9 +73,27 @@ def test_create_snapshot_unique_filenames(tmp_path):
     s2.unlink()
 
 
+def test_create_snapshot_supports_apostrophes_in_path(tmp_path):
+    """Snapshot creation must not interpolate filesystem paths into SQL."""
+    from ti.db import get_connection, init_db
+    from ti.push import create_snapshot
+
+    parent = tmp_path / "owner's-data"
+    parent.mkdir()
+    db_path = parent / "source.db"
+    conn = get_connection(db_path)
+    init_db(conn)
+    conn.close()
+
+    snapshot = create_snapshot(db_path)
+    assert snapshot.exists()
+    snapshot.unlink()
+
+
 def test_upload_db_sends_correct_headers(tmp_path):
     """upload_db sends API key, force header, and version header."""
-    from unittest.mock import patch, MagicMock
+    from unittest.mock import MagicMock, patch
+
     from ti.push import upload_db
 
     db_path = tmp_path / "test.db"
@@ -105,10 +124,12 @@ def test_upload_db_sends_correct_headers(tmp_path):
 
 def test_push_db_retries_on_failure(tmp_path):
     """push_db retries and cleans up snapshot."""
-    from unittest.mock import patch, MagicMock
-    from ti.push import push_db, create_snapshot
-    from ti.db import get_connection, init_db
+    from unittest.mock import patch
+
     import requests as req
+
+    from ti.db import get_connection, init_db
+    from ti.push import push_db
 
     db_path = tmp_path / "retry.db"
     conn = get_connection(db_path)
@@ -135,3 +156,27 @@ def test_push_db_retries_on_failure(tmp_path):
 
     snapshots = glob.glob(str(tmp_path / "ti-snapshot-*.db"))
     assert len(snapshots) == 0
+
+
+@pytest.mark.parametrize("status", [401, 409, 422])
+def test_push_rejects_permanent_errors_without_retry(tmp_path, status):
+    from unittest.mock import patch
+
+    import requests
+
+    from ti.push import push_db
+
+    response = requests.Response()
+    response.status_code = status
+    error = requests.HTTPError(response=response)
+    db_path = tmp_path / "source.db"
+    db_path.touch()
+    with (
+        patch("ti.push.upload_db", side_effect=error) as upload,
+        patch("time.sleep") as sleep,
+    ):
+        with pytest.raises(requests.HTTPError):
+            push_db(db_path, "https://example.invalid", "key")
+        upload.assert_called_once()
+        sleep.assert_not_called()
+    assert not list(tmp_path.glob("ti-snapshot-*.db"))
