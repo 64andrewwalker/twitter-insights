@@ -190,7 +190,6 @@ def format_remote_results(
     results = data.get("results", [])
     total = data.get("total", len(results))
     offset = data.get("offset", 0)
-    query = data.get("query")
 
     if fmt == OutputFormat.BRIEF:
         lines = []

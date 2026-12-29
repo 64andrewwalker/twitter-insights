@@ -3,19 +3,25 @@
 import json
 from pathlib import Path
 
-REQUIRED_FIELDS = {"id", "module", "created_at", "full_text", "screen_name"}
+REQUIRED_FIELDS = {"id", "module", "created_at", "full_text", "screen_name", "user_id"}
+
+
+class InvalidExport(ValueError):
+    """An export row cannot be imported."""
 
 
 def validate_json(path: Path) -> list[dict]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
         raise ValueError(f"Expected JSON array, got {type(data).__name__}")
-    if len(data) == 0:
-        return data
-    first = data[0]
-    for field in REQUIRED_FIELDS:
-        if field not in first:
-            raise ValueError(f"Missing required field: {field}")
+    for index, row in enumerate(data, start=1):
+        if not isinstance(row, dict):
+            raise InvalidExport(f"Expected object at row {index}")
+        for field in REQUIRED_FIELDS:
+            if row.get(field) is None:
+                raise InvalidExport(f"Missing required field: {field} at row {index}")
+        if not isinstance(row["created_at"], str):
+            raise InvalidExport(f"Invalid created_at at row {index}")
     return data
 
 

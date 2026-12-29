@@ -1,7 +1,4 @@
 import json
-import os
-import pytest
-from pathlib import Path
 
 
 def test_resolve_db_path_env_var_takes_priority(tmp_path, monkeypatch):
@@ -14,7 +11,7 @@ def test_resolve_db_path_env_var_takes_priority(tmp_path, monkeypatch):
 
 
 def test_resolve_db_path_config_second(tmp_path, monkeypatch):
-    from ti.config import resolve_db_path, _config_path
+    from ti.config import resolve_db_path
 
     monkeypatch.delenv("TI_DB_PATH", raising=False)
     db_file = tmp_path / "from-config.db"

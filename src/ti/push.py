@@ -4,6 +4,8 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,12 +13,14 @@ import requests
 
 
 def create_snapshot(db_path: Path) -> Path:
-    """Create a self-contained snapshot via VACUUM INTO. No WAL/SHM deps."""
-    snapshot_path = db_path.parent / f"ti-snapshot-{uuid4().hex[:8]}.db"
-    assert "'" not in str(snapshot_path), "snapshot path must not contain single quotes"
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(f"VACUUM INTO '{snapshot_path}'")
-    conn.close()
+    """Create a self-contained snapshot via VACUUM INTO."""
+    snapshot_path = db_path.parent / f"ti-snapshot-{uuid4().hex}.db"
+    try:
+        with closing(sqlite3.connect(db_path)) as source:
+            source.execute("VACUUM INTO ?", (str(snapshot_path),))
+    except sqlite3.Error:
+        snapshot_path.unlink(missing_ok=True)
+        raise
     return snapshot_path
 
 
@@ -36,8 +40,7 @@ def upload_db(
     if last_version:
         headers["X-TI-DB-Version"] = last_version
 
-    session = requests.Session()
-    with open(snapshot_path, "rb") as f:
+    with closing(requests.Session()) as session, snapshot_path.open("rb") as f:
         resp = session.post(
             url,
             files={"file": ("ti.db", f, "application/octet-stream")},
@@ -52,21 +55,29 @@ def push_db(
     db_path: Path, api_url: str, api_key: str, force: bool = False, retries: int = 3
 ) -> dict:
     """Full push flow: snapshot -> upload -> cleanup. With retries for manual push."""
+    if retries < 1:
+        raise ValueError("retries must be positive")
     snapshot = create_snapshot(db_path)
     try:
-        last_err = None
-        for attempt in range(retries):
+        attempt = 1
+        while True:
             try:
-                result = upload_db(snapshot, api_url, api_key, force=force)
-                return result
-            except (requests.RequestException, OSError) as e:
-                last_err = e
-                if attempt < retries - 1:
-                    import time
-
-                    time.sleep(2**attempt)
-        assert last_err is not None, "push_db: no attempts made"
-        raise last_err
+                return upload_db(snapshot, api_url, api_key, force=force)
+            except requests.HTTPError as exc:
+                if exc.response is None or exc.response.status_code not in (
+                    429,
+                    502,
+                    503,
+                    504,
+                ):
+                    raise
+                if attempt >= retries:
+                    raise
+            except requests.ConnectionError as exc:
+                if attempt >= retries or isinstance(exc, requests.exceptions.SSLError):
+                    raise
+            time.sleep(2 ** (attempt - 1))
+            attempt += 1
     finally:
         snapshot.unlink(missing_ok=True)
 

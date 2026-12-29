@@ -6,8 +6,6 @@ import requests
 class RemoteError(Exception):
     """Error from remote ti server."""
 
-    pass
-
 
 class RemoteClient:
     """HTTP client that talks to ti-server's /v1/ API."""
@@ -25,13 +23,27 @@ class RemoteClient:
     def _headers(self) -> dict:
         return {"X-API-Key": self.api_key}
 
+    def _request(self, send, path: str, params: dict | None, timeout: int) -> dict:
+        try:
+            resp = send(
+                f"{self.base_url}{path}",
+                headers=self._headers(),
+                params=params,
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            raise RemoteError(f"{path} failed: {exc}") from exc
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise RemoteError(f"{path} returned invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise RemoteError(f"{path} returned an unexpected response")
+        return payload
+
     def _get(self, path: str, params: dict | None = None) -> dict:
-        url = f"{self.base_url}{path}"
-        resp = self._session.get(
-            url, headers=self._headers(), params=params, timeout=self.timeout
-        )
-        resp.raise_for_status()
-        return resp.json()
+        return self._request(self._session.get, path, params, self.timeout)
 
     def search(
         self, query: str, sort: str = "relevant", limit: int = 20, offset: int = 0
@@ -62,10 +74,5 @@ class RemoteClient:
         return self._get("/v1/db/versions", {"limit": limit})
 
     def db_restore(self, version: str | None = None) -> dict:
-        url = f"{self.base_url}/v1/db/restore"
         params = {"version": version} if version else {}
-        resp = self._session.post(
-            url, headers=self._headers(), params=params, timeout=60
-        )
-        resp.raise_for_status()
-        return resp.json()
+        return self._request(self._session.post, "/v1/db/restore", params, 60)
